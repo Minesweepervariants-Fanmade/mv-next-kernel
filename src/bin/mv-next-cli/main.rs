@@ -8,14 +8,28 @@ use std::io::{self, BufRead as _, Write as _};
 use std::process::ExitCode;
 
 use json::JsonValue;
-use mv_next_kernel::{Inference, Kernel, Position, Solutions, Term, parse_term};
+use mv_next_kernel::{Error, Inference, Kernel, Position, Solutions, Term, parse_term};
 
 #[derive(Debug)]
-struct CliError(String);
+struct CliError {
+    code: Option<&'static str>,
+    message: String,
+}
 
 impl CliError {
     fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self {
+            code: None,
+            message: message.into(),
+        }
+    }
+
+    fn from_kernel(action: &str, err: &Error) -> Self {
+        let code = matches!(err, Error::Unsupported(_)).then_some("unsupported");
+        Self {
+            code,
+            message: format!("{action} failed: {err}"),
+        }
     }
 }
 
@@ -66,16 +80,19 @@ fn main() -> ExitCode {
     match run_session() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            let _ = write_error(&err.0);
+            let _ = write_error(&err);
             ExitCode::FAILURE
         }
     }
 }
 
-fn write_error(message: &str) -> Result<(), CliError> {
+fn write_error(err: &CliError) -> Result<(), CliError> {
     let mut map = BTreeMap::new();
     map.insert("ok".to_owned(), JsonValue::Bool(false));
-    map.insert("error".to_owned(), JsonValue::String(message.to_owned()));
+    if let Some(code) = err.code {
+        map.insert("code".to_owned(), str_val(code));
+    }
+    map.insert("error".to_owned(), JsonValue::String(err.message.clone()));
     write_json_line(&JsonValue::Object(map))
 }
 
@@ -101,7 +118,7 @@ fn compile_kernel(source_files: &[String], setup: &str) -> Result<Kernel, CliErr
         owned_sources.push(setup.to_owned());
     }
     let refs: Vec<&str> = owned_sources.iter().map(String::as_str).collect();
-    Kernel::compile(&refs).map_err(|err| CliError::new(format!("compile failed: {err}")))
+    Kernel::compile(&refs).map_err(|err| CliError::from_kernel("compile", &err))
 }
 
 /// Serve one or more newline-delimited JSON requests reusing a single grounded Kernel.
@@ -131,7 +148,7 @@ fn run_session() -> Result<(), CliError> {
                 return Ok(());
             }
             Err(err) => {
-                write_error(&err.0)?;
+                write_error(&err)?;
                 if kernel.is_none() {
                     return Err(err);
                 }
@@ -234,7 +251,7 @@ fn exec_solve(
 ) -> Result<(), CliError> {
     let result = kernel
         .solve(position)
-        .map_err(|err| CliError::new(format!("solve failed: {err}")))?;
+        .map_err(|err| CliError::from_kernel("solve", &err))?;
     match result {
         Solutions::Unsatisfiable => {
             out.insert("status".to_owned(), str_val("unsat"));
@@ -262,7 +279,7 @@ fn exec_forced(
 ) -> Result<(), CliError> {
     let result = kernel
         .forced(position)
-        .map_err(|err| CliError::new(format!("forced failed: {err}")))?;
+        .map_err(|err| CliError::from_kernel("forced", &err))?;
     match result {
         None => {
             out.insert("status".to_owned(), str_val("unsat"));
@@ -287,7 +304,7 @@ fn exec_explain(
 ) -> Result<(), CliError> {
     let result = kernel
         .explain(position, target)
-        .map_err(|err| CliError::new(format!("explain failed: {err}")))?;
+        .map_err(|err| CliError::from_kernel("explain", &err))?;
     match result {
         Inference::Inconsistent => {
             out.insert("status".to_owned(), str_val("inconsistent"));
@@ -319,7 +336,7 @@ fn exec_hints(
 ) -> Result<(), CliError> {
     let Some(forced) = kernel
         .forced(position)
-        .map_err(|err| CliError::new(format!("forced failed: {err}")))?
+        .map_err(|err| CliError::from_kernel("forced", &err))?
     else {
         out.insert("status".to_owned(), str_val("unsat"));
         return Ok(());
@@ -337,7 +354,7 @@ fn exec_hints(
     for (target, _) in candidates {
         let info = kernel
             .explain(position, target)
-            .map_err(|err| CliError::new(format!("explain failed: {err}")))?;
+            .map_err(|err| CliError::from_kernel("explain", &err))?;
         if let Inference::Forced { truth, support } = info {
             let count = support
                 .slots()
@@ -374,7 +391,7 @@ fn exec_generate(
 ) -> Result<(), CliError> {
     let Some(world) = kernel
         .draw(seed)
-        .map_err(|err| CliError::new(format!("draw failed: {err}")))?
+        .map_err(|err| CliError::from_kernel("draw", &err))?
     else {
         out.insert("status".to_owned(), str_val("unsat"));
         return Ok(());
@@ -395,12 +412,12 @@ fn exec_generate(
     };
     let full = kernel
         .observe(&world, &resolved_layout)
-        .map_err(|err| CliError::new(format!("observe failed: {err}")))?
+        .map_err(|err| CliError::from_kernel("observe", &err))?
         .ok_or_else(|| CliError::new("world does not support requested layout"))?;
     let puzzle = if dig {
         kernel
             .dig(&world, &resolved_layout)
-            .map_err(|err| CliError::new(format!("dig failed: {err}")))?
+            .map_err(|err| CliError::from_kernel("dig", &err))?
             .ok_or_else(|| CliError::new("layout does not uniquely determine answer"))?
     } else {
         full.clone()
