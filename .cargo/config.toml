@@ -1,0 +1,7 @@
+[env]
+# The bundled Clingo tree predates CMake 4.
+CMAKE_POLICY_VERSION_MINIMUM = "3.5"
+# Disable Clasp threads on MSVC to avoid C2039 in bundled clingo-sys 0.7.2 clasp/mt/mutex.h.
+CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_msvc = { value = ".cargo/clingo.cmake", relative = true }
+# Disable MSVC /GL (LTCG) from bundled clasp/libpotassco so rustc can link .rlib objects cleanly.
+_CL_ = "/GL- /EHsc"
