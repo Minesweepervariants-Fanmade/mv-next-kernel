@@ -43,6 +43,9 @@ pub enum Error {
     /// This proposition falls outside the grounded answer domain.
     #[error("unknown answer proposition: {0}")]
     UnknownTarget(Term),
+    /// One or more rule, clue, or topology combinations are unsupported.
+    #[error("unsupported: {}", .0.join("; "))]
+    Unsupported(Vec<String>),
 }
 
 /// Public information. Absence, masked presence and a known reading are distinct.

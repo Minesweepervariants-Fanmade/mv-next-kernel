@@ -13,11 +13,29 @@ pub(super) struct Index {
     pub(super) hidden: Atoms,
     pub(super) active: Atoms,
     pub(super) values: HashMap<(Term, Term), Lit>,
+    unsupported: Vec<(String, Lit)>,
 }
 
 impl Index {
     pub(super) fn bind(ctl: &Control) -> Result<Self, Error> {
         let symbols = ctl.symbolic_atoms()?;
+        let mut unsupported_facts = Vec::new();
+        let mut unsupported = Vec::new();
+        for atom in symbols.iter_with_signature(Signature::new("unsupported", 3, true)?)? {
+            let text = atom.symbol()?.to_string();
+            if atom.is_fact()? {
+                unsupported_facts.push(text);
+            } else {
+                unsupported.push((text, atom.literal()?));
+            }
+        }
+        if !unsupported_facts.is_empty() {
+            unsupported_facts.sort();
+            unsupported_facts.dedup();
+            return Err(Error::Unsupported(unsupported_facts));
+        }
+        unsupported.sort_by(|a, b| a.0.cmp(&b.0));
+
         let unary = |name: &str| -> Result<Atoms, Error> {
             let mut entries = HashMap::new();
             for atom in symbols.iter_with_signature(Signature::new(name, 1, true)?)? {
@@ -38,7 +56,23 @@ impl Index {
             hidden: unary("hidden")?,
             active: unary("active")?,
             values,
+            unsupported,
         })
+    }
+
+    pub(super) fn ensure_supported(&self, model: &Model) -> Result<(), Error> {
+        let mut active_reasons = Vec::new();
+        for (text, lit) in &self.unsupported {
+            if model.is_true(*lit)? {
+                active_reasons.push(text.clone());
+            }
+        }
+        if active_reasons.is_empty() {
+            Ok(())
+        } else {
+            active_reasons.dedup();
+            Err(Error::Unsupported(active_reasons))
+        }
     }
 
     pub(super) fn assumptions(&self, position: &Position) -> Result<Vec<Lit>, Error> {
@@ -63,6 +97,7 @@ impl Index {
     }
 
     pub(super) fn project(&self, model: &Model) -> Result<Answer, Error> {
+        self.ensure_supported(model)?;
         Ok(Answer(selected(model, &self.answers)?))
     }
 }

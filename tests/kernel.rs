@@ -155,3 +155,30 @@ fn statistics_tracks_solve_without_changing_next_query() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn unsupported_facts_fail_compile_and_conditional_fail_solve() -> Result<(), Error> {
+    let err = Kernel::compile(&["{ answer(1) }. unsupported(b1, r_bad, incompatible_topology)."]);
+    assert!(matches!(
+        err,
+        Err(Error::Unsupported(reasons))
+            if reasons == ["unsupported(b1,r_bad,incompatible_topology)"]
+    ));
+
+    let mut kernel = Kernel::compile(&[
+        "{ answer(1) }. slot(1). value(1, 0).",
+        "unsupported(b1, c_dyn, needs_square) :- active(1).",
+    ])?;
+    assert!(matches!(
+        kernel.solve(&Position::default())?,
+        Solutions::Multiple(..)
+    ));
+    let mut active_pos = Position::default();
+    active_pos.mask(n(1));
+    assert!(matches!(
+        kernel.solve(&active_pos),
+        Err(Error::Unsupported(reasons))
+            if reasons == ["unsupported(b1,c_dyn,needs_square)"]
+    ));
+    Ok(())
+}

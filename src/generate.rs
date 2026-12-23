@@ -65,6 +65,7 @@ impl Kernel {
             let Some(model) = next(handle)? else {
                 return Ok(None);
             };
+            index.ensure_supported(model)?;
             for (&(slot, value), &lit) in &index.values {
                 if position.0.contains_key(&slot) && model.is_true(lit)? {
                     position.reveal(slot, value);
