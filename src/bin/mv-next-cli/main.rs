@@ -73,6 +73,7 @@ enum Operation {
 struct Request {
     source_files: Vec<String>,
     setup: String,
+    solver_seed: Option<u32>,
     op: Operation,
 }
 
@@ -107,7 +108,11 @@ fn write_json_line(value: &JsonValue) -> Result<(), CliError> {
         .map_err(|err| CliError::new(format!("stdout write failed: {err}")))
 }
 
-fn compile_kernel(source_files: &[String], setup: &str) -> Result<Kernel, CliError> {
+fn compile_kernel(
+    source_files: &[String],
+    setup: &str,
+    solver_seed: Option<u32>,
+) -> Result<Kernel, CliError> {
     let mut owned_sources = Vec::with_capacity(source_files.len().saturating_add(1));
     for path in source_files {
         let text = fs::read_to_string(path)
@@ -118,7 +123,11 @@ fn compile_kernel(source_files: &[String], setup: &str) -> Result<Kernel, CliErr
         owned_sources.push(setup.to_owned());
     }
     let refs: Vec<&str> = owned_sources.iter().map(String::as_str).collect();
-    Kernel::compile(&refs).map_err(|err| CliError::from_kernel("compile", &err))
+    let result = solver_seed.map_or_else(
+        || Kernel::compile(&refs),
+        |seed| Kernel::compile_randomized(&refs, seed),
+    );
+    result.map_err(|err| CliError::from_kernel("compile", &err))
 }
 
 /// Serve one or more newline-delimited JSON requests reusing a single grounded Kernel.
@@ -170,7 +179,11 @@ fn handle_line(raw: &str, kernel: &mut Option<Kernel>) -> Result<Option<JsonValu
     }
     let has_program = !req.source_files.is_empty() || !req.setup.is_empty();
     if matches!(req.op, Operation::Compile) || has_program {
-        *kernel = Some(compile_kernel(&req.source_files, &req.setup)?);
+        *kernel = Some(compile_kernel(
+            &req.source_files,
+            &req.setup,
+            req.solver_seed,
+        )?);
     }
     let active = kernel.as_mut().ok_or_else(|| {
         CliError::new("no compiled kernel session; send compile or source_files first")
@@ -453,6 +466,7 @@ fn parse_request(root: JsonValue) -> Result<Request, CliError> {
     let op_name = take_required_str(&mut obj, "op")?;
     let source_files = take_string_array(&mut obj, "source_files")?;
     let setup = take_optional_str(&mut obj, "setup")?.unwrap_or_default();
+    let solver_seed = take_optional_u32(&mut obj, "solver_seed")?;
 
     let op = match op_name.as_str() {
         "compile" => Operation::Compile,
@@ -488,6 +502,7 @@ fn parse_request(root: JsonValue) -> Result<Request, CliError> {
     Ok(Request {
         source_files,
         setup,
+        solver_seed,
         op,
     })
 }
@@ -515,6 +530,21 @@ fn take_optional_bool(
         None | Some(JsonValue::Null) => Ok(None),
         Some(JsonValue::Bool(b)) => Ok(Some(b)),
         Some(_) => Err(CliError::new(format!("field '{key}' must be a boolean"))),
+    }
+}
+
+fn take_optional_u32(
+    obj: &mut BTreeMap<String, JsonValue>,
+    key: &str,
+) -> Result<Option<u32>, CliError> {
+    match obj.remove(key) {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(JsonValue::Int(n)) if n >= 0 => u32::try_from(n)
+            .map(Some)
+            .map_err(|_| CliError::new(format!("field '{key}' exceeds u32 range"))),
+        Some(_) => Err(CliError::new(format!(
+            "field '{key}' must be a non-negative integer"
+        ))),
     }
 }
 

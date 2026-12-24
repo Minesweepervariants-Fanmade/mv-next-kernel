@@ -39,13 +39,27 @@ impl fmt::Debug for Search {
 
 impl Search {
     pub(super) fn compile(sources: &[&str]) -> Result<(Self, Index), Error> {
+        Self::compile_with_seed(sources, None)
+    }
+
+    pub(super) fn compile_with_seed(
+        sources: &[&str],
+        seed: Option<u32>,
+    ) -> Result<(Self, Index), Error> {
         // Proofs quantify over all legal worlds, never only the optimal ones.
-        let mut ctl = clingo::control(vec![
+        let mut args = vec![
             "0".into(),
             "--opt-mode=ignore".into(),
             "--project=project".into(),
             "--stats=1".into(),
-        ])?;
+        ];
+        if let Some(rnd_seed) = seed {
+            // Randomize Clasp decision order/signs so draw() avoids low-index clustering.
+            args.push(format!("--seed={rnd_seed}"));
+            args.push("--sign-def=rnd".into());
+            args.push("--rand-freq=0.5".into());
+        }
+        let mut ctl = clingo::control(args)?;
         ctl.add("base", &[], include_str!("contract.lp"))?;
         for source in sources {
             ctl.add("base", &[], source)?;

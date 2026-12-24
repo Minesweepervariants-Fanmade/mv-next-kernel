@@ -116,6 +116,13 @@ impl Kernel {
         Ok(Self { search, index })
     }
 
+    /// Compile with randomized solver branching (`--sign-def=rnd`, `--rand-freq=0.5`)
+    /// so `draw()` samples dispersed worlds while preserving exact uniqueness proofs.
+    pub fn compile_randomized(sources: &[&str], seed: u32) -> Result<Self, Error> {
+        let (search, index) = Search::compile_with_seed(sources, Some(seed))?;
+        Ok(Self { search, index })
+    }
+
     /// Grounding and the most recent native solve, not a sum over a multi-probe query.
     pub fn statistics(&self) -> Result<SolverStats, Error> {
         self.search.statistics()
